@@ -4,12 +4,17 @@
     "Default.aspx",
     "Default_exclude.json",
     "desktop.ini",
-    "thumbs.db"
+    "thumbs.db",
+    "Download.ashx",
+    "Thumbnail.ashx",
+    "Default_exclude.xml",
+    "Default_exclude_xml.aspx"
   ],
   "excludedFolders": [
     "other",
     "temp",
     "_backup",
-    ".git"
+    ".git",
+    "App_Data"
   ]
 }

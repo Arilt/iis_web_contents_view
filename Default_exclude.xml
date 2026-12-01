@@ -4,6 +4,7 @@
     <Item>web.config</Item>
     <Item>Default.aspx</Item>
     <Item>Default_exclude.json</Item>
+    <Item>Default_exclude.xml</Item>
     <Item>desktop.ini</Item>
     <Item>thumbs.db</Item>
   </Files>

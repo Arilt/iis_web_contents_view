@@ -124,6 +124,119 @@
             border-radius: 4px;
             color: #666;
         }
+        /* 批量选择与缩略图预览 */
+        .select-col {
+            width: 38px;
+            text-align: center;
+        }
+        .select-col input {
+            width: 16px;
+            height: 16px;
+            cursor: pointer;
+            accent-color: #0078d4;
+        }
+        .preview-col {
+            width: 132px;
+            display: none;
+        }
+        body.thumbs-on .preview-col {
+            display: table-cell;
+        }
+        .preview-cell {
+            text-align: center;
+            vertical-align: middle;
+        }
+        .thumb {
+            width: 120px;
+            height: 90px;
+            object-fit: contain;
+            background: #f4f6f8;
+            border: 1px solid #e3e8ef;
+            border-radius: 4px;
+            display: block;
+            margin: 0 auto;
+        }
+        .preview-placeholder {
+            font-size: 24px;
+            opacity: 0.75;
+        }
+        .file-item.selected {
+            background: #e8f4fc;
+            box-shadow: inset 3px 0 0 #0078d4;
+        }
+        .file-item.selected:hover {
+            background: #dcefff;
+        }
+        .selection-bar {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 10px;
+            margin: 15px 0;
+            padding: 12px 15px;
+            background: #f3f8fd;
+            border: 1px solid #d6e8f7;
+            border-radius: 6px;
+        }
+        .selection-summary {
+            font-weight: bold;
+            color: #1b4f72;
+            margin-right: auto;
+        }
+        .selection-bar button {
+            padding: 8px 14px;
+            border: 1px solid #c9d9e8;
+            border-radius: 4px;
+            background: white;
+            color: #234;
+            cursor: pointer;
+            font-size: 14px;
+        }
+        .selection-bar button:hover:not(:disabled) {
+            border-color: #0078d4;
+            color: #0078d4;
+        }
+        .selection-bar button:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+        .selection-bar .primary {
+            background: #0078d4;
+            color: white;
+            border-color: #0078d4;
+            font-weight: bold;
+        }
+        .selection-bar .primary:hover:not(:disabled) {
+            background: #0067b8;
+            color: white;
+        }
+        .selection-bar .primary:disabled {
+            background: #9ec9e8;
+            color: white;
+        }
+        .toast {
+            position: fixed;
+            right: 24px;
+            bottom: 24px;
+            max-width: 420px;
+            padding: 12px 18px;
+            border-radius: 6px;
+            color: white;
+            background: #333;
+            box-shadow: 0 6px 20px rgba(0,0,0,0.25);
+            z-index: 9999;
+            opacity: 0;
+            transform: translateY(10px);
+            pointer-events: none;
+            transition: all 0.2s;
+        }
+        .toast.show {
+            opacity: 1;
+            transform: translateY(0);
+        }
+        .toast.success { background: #107c10; }
+        .toast.error { background: #c4314b; }
+        .toast.info { background: #0078d4; }
     </style>
 </head>
 <body>
@@ -138,13 +251,22 @@
             <input type="text" id="searchInput" placeholder="搜索文件名..." />
             <button onclick="searchFiles()">搜索</button>
         </div>
-        
-        <table class="file-table">
+
+        <div class="selection-bar">
+            <span class="selection-summary" id="selectionSummary">已选择 0 项</span>
+            <button type="button" class="primary" id="downloadSelectedBtn" disabled>⬇ 下载选中项 ( ZIP )</button>
+            <button type="button" id="clearSelectionBtn" disabled>清空选择</button>
+            <button type="button" id="toggleThumbsBtn" aria-pressed="false">🖼 缩略图预览：关</button>
+        </div>
+
+        <table class="file-table" id="fileTable">
             <thead>
                 <tr>
-                    <th style="width: 50%;">名称</th>
-                    <th style="width: 20%;">大小</th>
-                    <th style="width: 30%;">修改日期</th>
+                    <th class="select-col"><input type="checkbox" id="selectAll" title="全选 / 取消全选（仅当前可见项）" /></th>
+                    <th class="preview-col">预览</th>
+                    <th style="width: 43%;">名称</th>
+                    <th style="width: 17%;">大小</th>
+                    <th style="width: 26%;">修改日期</th>
                 </tr>
             </thead>
             <tbody>
@@ -166,6 +288,8 @@
                         }
                 %>
                 <tr class="file-item">
+                    <td class="select-col"></td>
+                    <td class="preview-col"></td>
                     <td>
                         <span class="file-icon">📁</span>
                         <!-- 使用计算后的 parentLink -->
@@ -193,6 +317,10 @@
                         folderLink += "?path=" + Server.UrlEncode(nextPath);
                 %>
                 <tr class="file-item">
+                    <td class="select-col">
+                        <input type="checkbox" class="row-check" data-kind="folder" data-path="<%= Server.HtmlAttributeEncode(nextPath) %>" title="选择整个文件夹（递归下载）" />
+                    </td>
+                    <td class="preview-col preview-cell"><span class="preview-placeholder">📁</span></td>
                     <td>
                         <span class="file-icon">📁</span>
                         <a href="<%= folderLink %>" class="folder-name"><%= folder %></a>
@@ -212,40 +340,35 @@
                         string fileDate = fileInfo.LastWriteTime.ToString("yyyy-MM-dd HH:mm");
                         string fileIcon = GetFileIcon(file);
                         
-                        // 【修复】构建正确的文件下载路径
-                        string virtualDir = GetVirtualDirPrefix();
+                        // 相对站点根目录的路径：用于文件链接、缩略图与批量下载
                         string pathParam = Request.QueryString["path"];
-                        
-                        // 确保 virtualDir 不以 / 结尾，方便拼接
+                        string cleanPath = (pathParam ?? "").Replace('\\', '/').Trim('/');
+                        string relativePath = string.IsNullOrEmpty(cleanPath) ? file : cleanPath + "/" + file;
+
+                        // 构建文件下载链接
+                        string virtualDir = GetVirtualDirPrefix();
                         if (virtualDir.EndsWith("/"))
                         {
                             virtualDir = virtualDir.TrimEnd('/');
                         }
-                        
-                        string fileUrl;
-                        if (string.IsNullOrEmpty(pathParam))
-                        {
-                            // 根目录: /virtualDir/file
-                            fileUrl = virtualDir + "/" + file;
-                        }
-                        else
-                        {
-                            // 子目录: /virtualDir/path/file
-                            // 统一使用正斜杠，并去除首尾斜杠以防重复
-                            string cleanPath = pathParam.Replace('\\', '/').Trim('/');
-                            fileUrl = virtualDir + "/" + cleanPath + "/" + file;
-                        }
-                        
-                        // 关键修复：如果 virtualDir 是空字符串（例如在根站点且 GetVirtualDirPrefix 返回 ""），确保以 / 开头
-                        // 如果 GetVirtualDirPrefix 返回 "/"，则 virtualDir 变为 ""，fileUrl 变为 "/file" 或 "/path/file"，这是正确的。
-                        // 如果 GetVirtualDirPrefix 返回 "/app"，则 virtualDir 变为 "/app"，fileUrl 变为 "/app/file"，这也是正确的。
-                        // 之前的 bug 是因为 virtualDir 为 "/" 时，拼接变成 "//path/file"。
-                        // 现在 TrimEnd('/') 后，virtualDir 为 ""，拼接变成 "/path/file"。
+                        string fileUrl = virtualDir + "/" + relativePath;
+
+                        bool previewable = IsPreviewableFile(file);
+                        string thumbUrl = "Thumbnail.ashx?path=" + Server.UrlEncode(relativePath);
                 %>
                 <tr class="file-item">
+                    <td class="select-col">
+                        <input type="checkbox" class="row-check" data-kind="file" data-path="<%= Server.HtmlAttributeEncode(relativePath) %>" title="选择此文件" />
+                    </td>
+                    <td class="preview-col preview-cell">
+                        <% if (previewable) { %>
+                        <img class="thumb" data-src="<%= Server.HtmlAttributeEncode(thumbUrl) %>" alt="<%= Server.HtmlAttributeEncode(file) %> 的缩略图" loading="lazy" decoding="async" width="120" height="90" />
+                        <% } else { %>
+                        <span class="preview-placeholder"><%= fileIcon %></span>
+                        <% } %>
+                    </td>
                     <td>
                         <span class="file-icon"><%= fileIcon %></span>
-                        <!-- 使用计算后的 fileUrl -->
                         <a href="<%= fileUrl %>" class="file-name" download><%= file %></a>
                     </td>
                     <td class="size-info"><%= fileSize %></td>
@@ -264,18 +387,188 @@
         function searchFiles() {
             const input = document.getElementById('searchInput');
             const filter = input.value.toUpperCase();
-            const table = document.querySelector('.file-table');
-            const tr = table.getElementsByTagName('tr');
-            
-            for (let i = 1; i < tr.length; i++) {
-                const td = tr[i].getElementsByTagName('td')[0];
-                if (td) {
-                    const txtValue = td.textContent || td.innerText;
-                    tr[i].style.display = txtValue.toUpperCase().indexOf(filter) > -1 ? '' : 'none';
+            const table = document.getElementById('fileTable');
+            const rows = table.tBodies[0].rows;
+
+            // 第 0 列现在是复选框，名称在第 2 列
+            for (let i = 0; i < rows.length; i++) {
+                const nameCell = rows[i].cells[2];
+                if (nameCell) {
+                    const text = (nameCell.textContent || nameCell.innerText || '').toUpperCase();
+                    rows[i].style.display = text.indexOf(filter) > -1 ? '' : 'none';
                 }
             }
+            if (window.updateSelectionState) {
+                window.updateSelectionState();
+            }
         }
+
+        (function () {
+            const table = document.getElementById('fileTable');
+            const checks = Array.prototype.slice.call(table.querySelectorAll('.row-check'));
+            const selectAll = document.getElementById('selectAll');
+            const summary = document.getElementById('selectionSummary');
+            const downloadBtn = document.getElementById('downloadSelectedBtn');
+            const clearBtn = document.getElementById('clearSelectionBtn');
+            const toggleBtn = document.getElementById('toggleThumbsBtn');
+            let toastTimer = null;
+
+            function rowOf(check) {
+                return check.parentNode.parentNode;
+            }
+
+            function visibleChecks() {
+                return checks.filter(function (check) {
+                    return rowOf(check).style.display !== 'none';
+                });
+            }
+
+            function showToast(message, type) {
+                const toast = document.getElementById('toast');
+                if (!toast) return;
+                toast.textContent = message;
+                toast.className = 'toast show ' + (type || 'info');
+                clearTimeout(toastTimer);
+                toastTimer = setTimeout(function () {
+                    toast.className = 'toast';
+                }, 4500);
+            }
+
+            function updateSelection() {
+                const selected = checks.filter(function (check) { return check.checked; });
+                const visible = visibleChecks();
+                let folders = 0;
+                let files = 0;
+                selected.forEach(function (check) {
+                    if (check.getAttribute('data-kind') === 'folder') folders++;
+                    else files++;
+                });
+
+                checks.forEach(function (check) {
+                    const row = rowOf(check);
+                    if (check.checked) row.classList.add('selected');
+                    else row.classList.remove('selected');
+                });
+
+                let text = '已选择 ' + selected.length + ' 项（文件夹 ' + folders + ' / 文件 ' + files + '）';
+                if (selected.length !== visible.filter(function (c) { return c.checked; }).length) {
+                    text += '，当前可见 ' + visible.filter(function (c) { return c.checked; }).length + ' 项';
+                }
+                summary.textContent = text;
+                downloadBtn.disabled = selected.length === 0;
+                clearBtn.disabled = selected.length === 0;
+
+                const checkedVisible = visible.filter(function (c) { return c.checked; }).length;
+                selectAll.checked = visible.length > 0 && checkedVisible === visible.length;
+                selectAll.indeterminate = checkedVisible > 0 && checkedVisible < visible.length;
+            }
+
+            window.updateSelectionState = updateSelection;
+
+            checks.forEach(function (check) {
+                check.addEventListener('change', updateSelection);
+            });
+
+            selectAll.addEventListener('change', function () {
+                visibleChecks().forEach(function (check) {
+                    check.checked = selectAll.checked;
+                });
+                updateSelection();
+            });
+
+            clearBtn.addEventListener('click', function () {
+                checks.forEach(function (check) { check.checked = false; });
+                updateSelection();
+                showToast('已清空选择', 'info');
+            });
+
+            function stamp() {
+                const d = new Date();
+                function p(n) { return n < 10 ? '0' + n : '' + n; }
+                return d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '_' +
+                       p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds());
+            }
+
+            downloadBtn.addEventListener('click', function () {
+                const paths = checks.filter(function (c) { return c.checked; })
+                                    .map(function (c) { return c.getAttribute('data-path'); });
+                if (paths.length === 0) return;
+
+                const url = 'Download.ashx?items=' + encodeURIComponent(paths.join('|'));
+                if (typeof fetch !== 'function') {
+                    window.location.href = url;
+                    showToast('已触发下载：' + paths.length + ' 项', 'success');
+                    return;
+                }
+
+                downloadBtn.disabled = true;
+                showToast('正在打包 ' + paths.length + ' 项，请稍候…', 'info');
+                fetch(url, { credentials: 'same-origin' })
+                    .then(function (response) {
+                        if (!response.ok) {
+                            return response.text().then(function (message) {
+                                throw new Error(message || ('HTTP ' + response.status));
+                            });
+                        }
+                        return response.blob();
+                    })
+                    .then(function (blob) {
+                        const objectUrl = URL.createObjectURL(blob);
+                        const link = document.createElement('a');
+                        link.href = objectUrl;
+                        link.download = 'batch_download_' + stamp() + '.zip';
+                        document.body.appendChild(link);
+                        link.click();
+                        document.body.removeChild(link);
+                        setTimeout(function () { URL.revokeObjectURL(objectUrl); }, 60000);
+                        showToast('下载已开始：' + paths.length + ' 项已打包为 ZIP', 'success');
+                    })
+                    .catch(function (error) {
+                        showToast('下载失败：' + error.message, 'error');
+                    })
+                    .then(updateSelection);
+            });
+
+            // 缩略图：默认不设置 src，只有进入视口后才请求低分辨率预览资源
+            function loadThumb(img) {
+                if (img.getAttribute('data-loaded') === '1') return;
+                const src = img.getAttribute('data-src');
+                if (!src) return;
+                img.setAttribute('data-loaded', '1');
+                img.src = src;
+            }
+
+            const thumbs = Array.prototype.slice.call(table.querySelectorAll('img.thumb'));
+            if ('IntersectionObserver' in window) {
+                const observer = new IntersectionObserver(function (entries) {
+                    entries.forEach(function (entry) {
+                        if (entry.isIntersecting) {
+                            loadThumb(entry.target);
+                            observer.unobserve(entry.target);
+                        }
+                    });
+                }, { root: null, rootMargin: '150px 0px', threshold: 0.01 });
+                thumbs.forEach(function (img) {
+                    img.addEventListener('error', function () { observer.unobserve(img); });
+                    observer.observe(img);
+                });
+            } else {
+                thumbs.forEach(loadThumb);
+            }
+
+            toggleBtn.addEventListener('click', function () {
+                const on = document.body.classList.toggle('thumbs-on');
+                toggleBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+                toggleBtn.textContent = on ? '🖼 缩略图预览：开' : '🖼 缩略图预览：关';
+                if (on) {
+                    showToast('缩略图预览已开启：仅加载可视区域内的低分辨率预览', 'info');
+                }
+            });
+
+            updateSelection();
+        })();
     </script>
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
 </body>
 </html>
 
@@ -309,14 +602,59 @@
             // 配置加载失败，使用默认值
         }
         
-        // 默认排除列表（配置加载失败时使用）
-        if (excludedFiles == null)
+        // 始终排除程序自身的处理程序与缓存目录，配置加载失败时再补充默认值
+        List<string> allFiles = new List<string>(excludedFiles ?? new string[0]);
+        string[] builtInFiles = new string[]
         {
-            excludedFiles = new string[] { "web.config", "Default.aspx", "Default_exclude.json" };
+            "web.config", "Default.aspx", "Download.ashx", "Thumbnail.ashx",
+            "Default_exclude.json", "Default_exclude.xml", "Default_exclude_xml.aspx"
+        };
+        foreach (string value in builtInFiles)
+        {
+            if (!ContainsIgnoreCase(allFiles, value)) allFiles.Add(value);
         }
-        if (excludedFolders == null)
+        excludedFiles = allFiles.ToArray();
+
+        List<string> allFolders = new List<string>(excludedFolders ?? new string[0]);
+        string[] builtInFolders = new string[] { "other", "temp", "App_Data" };
+        foreach (string value in builtInFolders)
         {
-            excludedFolders = new string[] { "other", "temp" };
+            if (!ContainsIgnoreCase(allFolders, value)) allFolders.Add(value);
+        }
+        excludedFolders = allFolders.ToArray();
+    }
+
+    private static bool ContainsIgnoreCase(List<string> values, string target)
+    {
+        foreach (string value in values)
+        {
+            if (string.Equals(value, target, StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        return false;
+    }
+
+    // 判断文件是否参与缩略图预览（仅图片与视频）
+    private static bool IsPreviewableFile(string fileName)
+    {
+        string extension = Path.GetExtension(fileName).ToLower();
+        switch (extension)
+        {
+            case ".jpg":
+            case ".jpeg":
+            case ".png":
+            case ".gif":
+            case ".bmp":
+            case ".mp4":
+            case ".m4v":
+            case ".mov":
+            case ".avi":
+            case ".mkv":
+            case ".webm":
+            case ".wmv":
+            case ".flv":
+                return true;
+            default:
+                return false;
         }
     }
     

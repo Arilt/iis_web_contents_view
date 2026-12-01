@@ -18,9 +18,12 @@
 
 ```
 网站根目录/
-├── Default.aspx      ← 关键文件
-├── Default_exclude.json            ← 存放需排除的文件/文件夹
-├── Default_exclude.xml（可选）      ← 存放需排除的文件/文件夹
+├── Default.aspx          ← 文件列表页面
+├── Download.ashx         ← 批量打包下载处理程序
+├── Thumbnail.ashx        ← 低分辨率缩略图处理程序
+├── Default_exclude.json  ← 存放需排除的文件/文件夹
+├── Default_exclude.xml（可选）
+├── App_Data/             ← 缩略图缓存目录（不存在时会自动创建）
 ├── {others}
 └── web.config
 ```
@@ -136,3 +139,47 @@ icacls "{your_folder_path}" /grant "IIS_IUSRS:(OI)(CI)R"
 ## 配置 Default.aspx
 
 在网站根目录内创建 `Default.aspx` ，将 [`Default.aspx`](Default.aspx) 中的内容拷贝至本地 `Default.aspx` 内，并另存为 `UTF-8 with BOM` 编码**（重要）**，覆盖原 `Default.aspx`
+
+## 批量下载与缩略图预览
+
+### 批量下载
+
+- 每个文件、文件夹左侧都有复选框，勾选后行会高亮，工具条实时显示“已选择 N 项（文件夹 X / 文件 Y）”。
+- 点击 **下载选中项 ( ZIP )** 会由 `Download.ashx` 将这些项目统一打包为一个 ZIP 并触发下载。
+- 选中文件夹时**递归包含其下所有文件**，并继续遵循 `Default_exclude.json` 的排除规则；`App_Data` 与三个处理程序自身永远不会被打包。
+- 打包过程中页面显示“正在打包…”，完成后提示“下载已开始”；失败时显示具体错误。
+- 全选复选框只作用于当前搜索结果中可见的行，避免误选被过滤掉的项目。
+
+### 缩略图预览（按需加载）
+
+- 默认关闭。点击 **缩略图预览：开/关** 可切换图片与视频封面的预览列。
+- 所有 `<img>` 初始只有 `data-src`，**没有 `src`**；开启后由 `IntersectionObserver` 仅在元素进入视口（提前 150px）时才赋值 `src` 发起请求，滚动离开的不再重复加载。
+- 请求指向 `Thumbnail.ashx?path=...`，该处理程序只返回最大 240×180、JPEG 质量 65 的小图；**不会把原图或视频原文件字节发送给浏览器**。
+- 生成的缩略图缓存在 `App_Data/ThumbCache/`，缓存键包含源文件修改时间与大小，源文件更新后会自动失效。若 `App_Data` 不可写，则只在内存中生成并直接返回，功能仍可用。
+- 视频预览资源按以下优先级查找（均不会读取视频本身）：
+  1. 同目录下的同名封面：`视频名.jpg` / `.jpeg` / `.png`，或 `视频名.mp4.jpg`
+  2. 同目录下的 `视频名.thumb.jpg`、`视频名_thumb.jpg`、`视频名-cover.jpg` 等
+  3. 同目录 `_thumbs/` 或 `thumbs/` 子目录中的同名封面
+  4. 找不到封面时显示统一的占位图；如需自动抽帧，见下方 ffmpeg 配置。
+
+### 可选：用 ffmpeg 为视频生成封面
+
+在 `web.config` 的 `appSettings` 中调整：
+
+```xml
+<add key="ThumbnailUseFfmpeg" value="true" />
+<add key="ThumbnailFfmpegPath" value="C:\ffmpeg\bin\ffmpeg.exe" />
+<add key="ThumbnailSeekSeconds" value="1" />
+```
+
+开启后，若视频没有现成封面，`Thumbnail.ashx` 会用 ffmpeg 抽取一帧并缩略，结果仍写入缓存。抽帧失败时回退到占位图。
+
+### 其他可调项
+
+| 配置项 | 默认值 | 说明 |
+| :-- | :-- | :-- |
+| `ThumbnailMaxWidth` / `ThumbnailMaxHeight` | 240 / 180 | 预览图最大尺寸，等比缩放 |
+| `ThumbnailQuality` | 65 | JPEG 压缩质量（1-100） |
+| `ThumbnailMaxSourceBytes` | 52428800 | 单个源文件参与缩略图生成的大小上限，超过则用占位图 |
+
+> 注意：`Download.ashx` 使用传统 ZIP（单条目上限 4 GB），超大文件请单独下载。
