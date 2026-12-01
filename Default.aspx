@@ -538,7 +538,23 @@
                 img.src = src;
             }
 
+            function handleThumbError(img) {
+                const src = img.getAttribute('data-src') || img.src;
+                console.warn('缩略图加载失败：' + src + '（请确认 Thumbnail.ashx 与 Default.aspx 位于同一目录）');
+                img.style.display = 'none';
+                if (img.parentNode && !img.parentNode.querySelector('.thumb-fallback')) {
+                    const fallback = document.createElement('span');
+                    fallback.className = 'preview-placeholder thumb-fallback';
+                    fallback.textContent = '📷';
+                    fallback.title = '缩略图不可用，请检查 Thumbnail.ashx 是否已部署';
+                    img.parentNode.appendChild(fallback);
+                }
+            }
+
             const thumbs = Array.prototype.slice.call(table.querySelectorAll('img.thumb'));
+            thumbs.forEach(function (img) {
+                img.addEventListener('error', function () { handleThumbError(img); });
+            });
             if ('IntersectionObserver' in window) {
                 const observer = new IntersectionObserver(function (entries) {
                     entries.forEach(function (entry) {

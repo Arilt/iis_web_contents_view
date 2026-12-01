@@ -39,13 +39,8 @@ public class DownloadHandler : IHttpHandler
             }
 
             string[] requested = raw.Split(new char[] { '|' }, StringSplitOptions.RemoveEmptyEntries);
-            string root = context.Server.MapPath("~/");
-            if (!root.EndsWith(Path.DirectorySeparatorChar.ToString()))
-            {
-                root += Path.DirectorySeparatorChar;
-            }
-
-            ExclusionRules rules = new ExclusionRules(context.Server);
+            string root = GetHandlerRoot(context);
+            ExclusionRules rules = new ExclusionRules(root);
             List<ZipEntry> entries = new List<ZipEntry>();
 
             foreach (string item in requested)
@@ -100,6 +95,19 @@ public class DownloadHandler : IHttpHandler
                 Fail(context, "Package generation failed: " + ex.Message);
             }
         }
+    }
+
+    // Resolve the physical directory of this handler, which also works when the
+    // site is deployed under an IIS virtual directory that is not an application.
+    private static string GetHandlerRoot(HttpContext context)
+    {
+        string handlerPath = context.Server.MapPath(context.Request.FilePath);
+        string directory = Path.GetDirectoryName(handlerPath);
+        if (!directory.EndsWith(Path.DirectorySeparatorChar.ToString()))
+        {
+            directory += Path.DirectorySeparatorChar;
+        }
+        return directory;
     }
 
     private static void Fail(HttpContext context, string message)
@@ -206,14 +214,14 @@ public class DownloadHandler : IHttpHandler
         private readonly string[] files;
         private readonly string[] folders;
 
-        public ExclusionRules(HttpServerUtility server)
+        public ExclusionRules(string root)
         {
             List<string> configuredFiles = new List<string>();
             List<string> configuredFolders = new List<string>();
 
             try
             {
-                string configPath = server.MapPath("~/Default_exclude.json");
+                string configPath = Path.Combine(root, "Default_exclude.json");
                 if (File.Exists(configPath))
                 {
                     string json = File.ReadAllText(configPath);

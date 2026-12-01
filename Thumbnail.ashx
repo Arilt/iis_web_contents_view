@@ -2,9 +2,9 @@
 
 using System;
 using System.Web;
+using System.Web.Configuration;
 using System.IO;
 using System.Text;
-using System.Configuration;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Security.Cryptography;
@@ -41,6 +41,40 @@ public class ThumbnailHandler : IHttpHandler
 
     public void ProcessRequest(HttpContext context)
     {
+        try
+        {
+            ProcessCore(context);
+        }
+        catch (Exception ex)
+        {
+            try
+            {
+                context.Response.Clear();
+                if (context.Request.QueryString["debug"] == "1")
+                {
+                    context.Response.ContentType = "text/plain; charset=utf-8";
+                    context.Response.Write("Thumbnail handler error:\r\n" + ex.ToString());
+                }
+                else
+                {
+                    ServePlaceholder(context, DefaultMaxWidth, DefaultMaxHeight);
+                }
+            }
+            catch
+            {
+                // Nothing else can be sent.
+            }
+        }
+    }
+
+    private static void ProcessCore(HttpContext context)
+    {
+        if (context.Request.QueryString["debug"] == "1")
+        {
+            ServeDebug(context);
+            return;
+        }
+
         int maxWidth = GetIntSetting("ThumbnailMaxWidth", DefaultMaxWidth, 64, 640);
         int maxHeight = GetIntSetting("ThumbnailMaxHeight", DefaultMaxHeight, 48, 480);
         long quality = GetLongSetting("ThumbnailQuality", DefaultQuality, 20L, 95L);
@@ -56,10 +90,11 @@ public class ThumbnailHandler : IHttpHandler
             return;
         }
 
+        string root = GetHandlerRoot(context);
         bool responded = false;
+
         try
         {
-            string root = context.Server.MapPath("~/");
             string physical = Path.GetFullPath(Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar)));
             if (!physical.StartsWith(root, StringComparison.OrdinalIgnoreCase) || !File.Exists(physical))
             {
@@ -80,7 +115,7 @@ public class ThumbnailHandler : IHttpHandler
                 source = FindCover(physical, root);
                 if (source == null && useFfmpeg)
                 {
-                    source = ExtractFrame(physical, context.Server, ffmpegPath, seekSeconds);
+                    source = ExtractFrame(physical, root, ffmpegPath, seekSeconds);
                     isTempFrame = source != null;
                 }
             }
@@ -99,8 +134,21 @@ public class ThumbnailHandler : IHttpHandler
             string key = relative.ToLowerInvariant() + "|" + sourceInfo.LastWriteTimeUtc.Ticks +
                          "|" + sourceInfo.Length + "|" + maxWidth + "x" + maxHeight + "|" + quality;
             string cacheFileName = Hash(key) + ".jpg";
-            string cacheDir = context.Server.MapPath("~/App_Data/ThumbCache/");
+            string cacheDir = Path.Combine(root, "App_Data", "ThumbCache") + Path.DirectorySeparatorChar;
             string cacheFile = Path.Combine(cacheDir, cacheFileName);
+
+            // First request creates the cache directory. Failure is not fatal.
+            try
+            {
+                if (!Directory.Exists(cacheDir))
+                {
+                    Directory.CreateDirectory(cacheDir);
+                }
+            }
+            catch
+            {
+                // App_Data may be read-only; in-memory thumbnails still work.
+            }
 
             if (File.Exists(cacheFile))
             {
@@ -121,10 +169,6 @@ public class ThumbnailHandler : IHttpHandler
 
             try
             {
-                if (!Directory.Exists(cacheDir))
-                {
-                    Directory.CreateDirectory(cacheDir);
-                }
                 File.WriteAllBytes(cacheFile, bytes);
             }
             catch
@@ -142,6 +186,19 @@ public class ThumbnailHandler : IHttpHandler
                 ServePlaceholder(context, maxWidth, maxHeight);
             }
         }
+    }
+
+    // Resolve the physical directory of this handler, which also works when the
+    // site is deployed under an IIS virtual directory that is not an application.
+    private static string GetHandlerRoot(HttpContext context)
+    {
+        string handlerPath = context.Server.MapPath(context.Request.FilePath);
+        string directory = Path.GetDirectoryName(handlerPath);
+        if (!directory.EndsWith(Path.DirectorySeparatorChar.ToString()))
+        {
+            directory += Path.DirectorySeparatorChar;
+        }
+        return directory;
     }
 
     private static byte[] BuildThumbnail(string source, int maxWidth, int maxHeight, long quality)
@@ -179,7 +236,7 @@ public class ThumbnailHandler : IHttpHandler
                 ImageCodecInfo codec = GetJpegCodec();
                 using (EncoderParameters parameters = new EncoderParameters(1))
                 {
-                    parameters.Param[0] = new EncoderParameter(Encoder.Quality, quality);
+                    parameters.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, quality);
                     using (MemoryStream stream = new MemoryStream())
                     {
                         cropped.Save(stream, codec, parameters);
@@ -236,9 +293,9 @@ public class ThumbnailHandler : IHttpHandler
         return null;
     }
 
-    private static string ExtractFrame(string videoPath, HttpServerUtility server, string ffmpegPath, double seekSeconds)
+    private static string ExtractFrame(string videoPath, string root, string ffmpegPath, double seekSeconds)
     {
-        string cacheDir = server.MapPath("~/App_Data/ThumbCache/");
+        string cacheDir = Path.Combine(root, "App_Data", "ThumbCache");
         string tempPath = Path.Combine(cacheDir, "frame_" + Guid.NewGuid().ToString("N") + ".jpg");
 
         try
@@ -275,17 +332,7 @@ public class ThumbnailHandler : IHttpHandler
             // ffmpeg not available or failed; fall back to the placeholder.
         }
 
-        try
-        {
-            if (File.Exists(tempPath))
-            {
-                File.Delete(tempPath);
-            }
-        }
-        catch
-        {
-            // Ignore cleanup errors.
-        }
+        TryDelete(tempPath);
         return null;
     }
 
@@ -443,12 +490,104 @@ public class ThumbnailHandler : IHttpHandler
     {
         try
         {
-            string value = ConfigurationManager.AppSettings[name];
+            string value = WebConfigurationManager.AppSettings[name];
             return string.IsNullOrEmpty(value) ? fallback : value.Trim();
         }
         catch
         {
             return fallback;
         }
+    }
+
+    private static void ServeDebug(HttpContext context)
+    {
+        StringBuilder text = new StringBuilder();
+        text.AppendLine("Thumbnail handler diagnostic");
+        text.AppendLine("CLR: " + Environment.Version);
+        text.AppendLine("Request.FilePath: " + context.Request.FilePath);
+
+        string root = null;
+        try
+        {
+            root = GetHandlerRoot(context);
+            text.AppendLine("Handler root: " + root);
+        }
+        catch (Exception ex)
+        {
+            text.AppendLine("Handler root ERROR: " + ex.Message);
+        }
+
+        string relative = NormalizeRelativePath(context.Request.QueryString["path"]);
+        text.AppendLine("Normalized path: " + (relative ?? "<null>"));
+
+        if (root != null && relative != null)
+        {
+            try
+            {
+                string physical = Path.GetFullPath(Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar)));
+                text.AppendLine("Physical path: " + physical);
+                text.AppendLine("File exists: " + File.Exists(physical));
+            }
+            catch (Exception ex)
+            {
+                text.AppendLine("Physical path ERROR: " + ex.Message);
+            }
+        }
+
+        if (root != null)
+        {
+            string cacheDir = Path.Combine(root, "App_Data", "ThumbCache");
+            text.AppendLine("Cache dir: " + cacheDir);
+            try
+            {
+                if (!Directory.Exists(cacheDir))
+                {
+                    Directory.CreateDirectory(cacheDir);
+                }
+                text.AppendLine("Cache dir writable: " + Directory.Exists(cacheDir));
+            }
+            catch (Exception ex)
+            {
+                text.AppendLine("Cache dir ERROR: " + ex.Message);
+            }
+        }
+
+        try
+        {
+            ImageCodecInfo[] codecs = ImageCodecInfo.GetImageEncoders();
+            text.AppendLine("Image codec count: " + (codecs == null ? 0 : codecs.Length));
+        }
+        catch (Exception ex)
+        {
+            text.AppendLine("Image codec ERROR: " + ex.Message);
+        }
+
+        try
+        {
+            using (Bitmap bitmap = new Bitmap(2, 2))
+            using (MemoryStream stream = new MemoryStream())
+            {
+                bitmap.Save(stream, ImageFormat.Jpeg);
+                text.AppendLine("System.Drawing JPEG test: OK (" + stream.Length + " bytes)");
+            }
+        }
+        catch (Exception ex)
+        {
+            text.AppendLine("System.Drawing JPEG test ERROR: " + ex.Message);
+        }
+
+        try
+        {
+            text.AppendLine("AppSettings ThumbnailMaxWidth: " + GetStringSetting("ThumbnailMaxWidth", "<unset>"));
+            text.AppendLine("AppSettings ThumbnailUseFfmpeg: " + GetStringSetting("ThumbnailUseFfmpeg", "<unset>"));
+        }
+        catch (Exception ex)
+        {
+            text.AppendLine("AppSettings ERROR: " + ex.Message);
+        }
+
+        context.Response.ContentType = "text/plain; charset=utf-8";
+        context.Response.Cache.SetCacheability(HttpCacheability.NoCache);
+        context.Response.Write(text.ToString());
     }
 }

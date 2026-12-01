@@ -18,6 +18,11 @@
 ### Fixed
 
 - 修复 .NET 4.0 下 `HttpServerUtility` 不存在 `HtmlAttributeEncode` 导致的编译错误（CS1061），改用 `HttpUtility.HtmlAttributeEncode`。
+- `Thumbnail.ashx` 首次请求即尝试创建 `App_Data/ThumbCache/`，目录创建失败时仍以内存方式返回缩略图。
+- 缩略图请求失败时改为显示 📷 占位符并在浏览器控制台输出诊断信息，避免直接显示破图。
+- 修复 `/amoy` 这类 IIS 虚拟目录（未转换为应用程序）下 `Server.MapPath("~/")` 解析到站点根目录的问题：`Download.ashx` 与 `Thumbnail.ashx` 改为按处理程序自身路径解析物理根目录。
+- `Thumbnail.ashx` 去掉对 `System.Configuration` 的编译依赖（改用 `System.Web.Configuration.WebConfigurationManager`），并新增 `?debug=1` 诊断模式。
+- 修复 `Thumbnail.ashx` 的 CS0104 编译错误：`Encoder` 在 `System.Text` 与 `System.Drawing.Imaging` 之间存在歧义，改为 `System.Drawing.Imaging.Encoder.Quality`。
 
 ### Changed
 
