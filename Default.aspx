@@ -318,7 +318,7 @@
                 %>
                 <tr class="file-item">
                     <td class="select-col">
-                        <input type="checkbox" class="row-check" data-kind="folder" data-path="<%= Server.HtmlAttributeEncode(nextPath) %>" title="选择整个文件夹（递归下载）" />
+                        <input type="checkbox" class="row-check" data-kind="folder" data-path="<%= HttpUtility.HtmlAttributeEncode(nextPath) %>" title="选择整个文件夹（递归下载）" />
                     </td>
                     <td class="preview-col preview-cell"><span class="preview-placeholder">📁</span></td>
                     <td>
@@ -358,11 +358,11 @@
                 %>
                 <tr class="file-item">
                     <td class="select-col">
-                        <input type="checkbox" class="row-check" data-kind="file" data-path="<%= Server.HtmlAttributeEncode(relativePath) %>" title="选择此文件" />
+                        <input type="checkbox" class="row-check" data-kind="file" data-path="<%= HttpUtility.HtmlAttributeEncode(relativePath) %>" title="选择此文件" />
                     </td>
                     <td class="preview-col preview-cell">
                         <% if (previewable) { %>
-                        <img class="thumb" data-src="<%= Server.HtmlAttributeEncode(thumbUrl) %>" alt="<%= Server.HtmlAttributeEncode(file) %> 的缩略图" loading="lazy" decoding="async" width="120" height="90" />
+                        <img class="thumb" data-src="<%= HttpUtility.HtmlAttributeEncode(thumbUrl) %>" alt="<%= HttpUtility.HtmlAttributeEncode(file) %> 的缩略图" loading="lazy" decoding="async" width="120" height="90" />
                         <% } else { %>
                         <span class="preview-placeholder"><%= fileIcon %></span>
                         <% } %>

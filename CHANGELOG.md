@@ -15,6 +15,10 @@
   - 视频封面按顺序查找：同名封面 → `.thumb` / `_thumb` / `-cover` 侧车文件 → `_thumbs` / `thumbs` 子目录 → 可选 ffmpeg 抽帧 → 占位图。
   - 新增 `CHANGELOG.md`。
 
+### Fixed
+
+- 修复 .NET 4.0 下 `HttpServerUtility` 不存在 `HtmlAttributeEncode` 导致的编译错误（CS1061），改用 `HttpUtility.HtmlAttributeEncode`。
+
 ### Changed
 
 - `Default.aspx`：预览列默认隐藏；图片 `<img>` 初始只有 `data-src`，仅在滚动进入视口（提前 150px）后才由 `IntersectionObserver` 赋值 `src` 发起请求。
